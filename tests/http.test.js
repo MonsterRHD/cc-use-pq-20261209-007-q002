@@ -58,6 +58,42 @@ test('小票到实际结算、隔离、对账的 HTTP 响应一致',async t=>{
   assert.deepEqual(old,{claim:'A1',...paid.settlement});
 });
 
+test('跨店接件、改约与交付的 HTTP 响应一致',async t=>{
+  const {get,post}=await backend(t);
+  const opened=await post('/api/case',{actor:'MEI',request:'OPEN-1',sale:'T-210',unit:'L1:1',
+    reason:'wash',remedy:'exchange',replacement:'YS-80',note:'验证跨店'});
+  const {claim}=await opened.json();
+  assert.equal(claim.delivery,'梧桐路店');
+  const received=await post('/api/case/A1/receive',{actor:'MEI',request:'RECV-1',expected:claim.version,
+    tag:'TAG-1',result:'verified',store:'南河街店',note:'当地接件'});
+  assert.equal(received.status,200);
+  const view=await (await get('/api/case/A1')).json();
+  assert.equal(view.custodyItem.store,'南河街店');
+  assert.equal(view.hold.options.find(option=>option.store==='南河街店').deliverable,true);
+  const wrongDesk=await post('/api/case/A1/delivery',{actor:'QIN',request:'MOVE-X',expected:view.version,
+    store:'南河街店',note:'越岗'});
+  assert.equal(wrongDesk.status,403);
+  const moved=await post('/api/case/A1/delivery',{actor:'MEI',request:'MOVE-1',expected:view.version,
+    store:'南河街店',note:'当地换出'});
+  assert.equal(moved.status,200);
+  const redirect=await moved.json();
+  assert.equal(redirect.claim.delivery,'南河街店');
+  const again=await post('/api/case/A1/delivery',{actor:'MEI',request:'MOVE-1',expected:view.version,
+    store:'南河街店',note:'当地换出'});
+  assert.equal((await again.json()).replay,true);
+  const settled=await post('/api/case/A1/settle',{actor:'QIN',request:'SETTLE-1',
+    expected:redirect.claim.version,reference:'PAY-1',note:'当地交付'});
+  assert.equal(settled.status,200);
+  assert.equal((await settled.json()).settlement.delivery,'南河街店');
+  const shelf=await (await get('/api/stock/YS-80')).json();
+  assert.equal(shelf.stores.find(site=>site.store==='南河街店').stock,0);
+  assert.equal(shelf.stores.find(site=>site.store==='梧桐路店').stock,1);
+  const journal=await (await get('/api/journal/YS-80')).json();
+  assert.equal(journal.stores.find(site=>site.store==='南河街店').rows[0].label,'PAY-1');
+  const payment=await (await get('/api/payments/PAY-1')).json();
+  assert.equal(payment.delivery,'南河街店');
+});
+
 test('过时、岗位错误、错误类型与无效路由不会写入新状态',async t=>{
   const {get,post}=await backend(t);
   const unauthorized=await post('/api/case',{...newClaim,actor:'XI'});

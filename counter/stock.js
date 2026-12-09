@@ -1,22 +1,25 @@
 import { n, get, panel, pairs, state, table, select, input, field, textarea, box, commit } from './dom.js';
 import { open } from './gateway.js';
 
-function countForm(context, shelves) {
+function countForm(context, shelves, stores) {
   const product = select('盘点商品',shelves.map(row => [row.id,row.title]));
+  const store = select('盘点门店',stores.map(name => [name,name]));
   const counted = input('实有库存',{ type:'number',min:0,max:10000 });
   const note = textarea('盘点依据');
   const output = box();
-  const active = () => shelves.find(row => row.id === product.value);
+  const active = () => shelves.find(row => row.id === product.value).stores
+    .find(site => site.store === store.value);
   const reference = n('p',{});
   const show = () => {
     counted.value = active().stock;
-    reference.textContent = '当前账面 ' + active().stock + ' 件 · 已预留 ' + active().held + ' 件';
+    reference.textContent = active().store + ' 当前账面 ' + active().stock + ' 件 · 已预留 ' + active().held + ' 件';
   };
   product.addEventListener('change',show);
+  store.addEventListener('change',show);
   show();
-  return panel('盘点登记',field('商品',product),reference,field('实有',counted),field('依据',note),
+  return panel('盘点登记',field('商品',product),field('门店',store),reference,field('实有',counted),field('依据',note),
     commit('确认盘点',output,() => ['/api/stock',{
-      actor:'XI',variant:product.value,expected:active().stock,
+      actor:'XI',variant:product.value,store:store.value,expected:active().stock,
       counted:counted.value ? Number(counted.value) : null,note:note.value,
     }], () => context.live() && context.refresh()),output);
 }
@@ -42,14 +45,17 @@ export async function render(context) {
   filter.value = context.id;
   filter.addEventListener('change', () => context.show('stock',filter.value));
   context.root.replaceChildren(n('div',{ class:'heading' },n('h2',{},'库存与保管'),open(context,'queue','','返回柜台')),
-    panel('可售库存',table(['规格','账面','已预留','可用'],stock.shelves.map(row => [open(context,'journal',row.id,row.title),row.stock,row.held,row.available]))),
-    countForm(context,stock.shelves),
-    panel('已收实物',field('筛选',filter),table(['保管签','售后单','状态','说明','交接'],stock.items.map(item => [
-      item.tag,open(context,'case',item.claim,item.claim),state(item.state),item.note,
+    panel('可售库存',table(['规格','门店','账面','已预留','可用'],stock.shelves.flatMap(row =>
+      row.stores.map(site => [
+        open(context,'journal',row.id,row.title),site.store,site.stock,site.held,site.available,
+      ])))),
+    countForm(context,stock.shelves,stock.stores),
+    panel('已收实物',field('筛选',filter),table(['保管签','售后单','交回门店','状态','说明','交接'],stock.items.map(item => [
+      item.tag,open(context,'case',item.claim,item.claim),item.store,state(item.state),item.note,
       item.state === 'at-counter' ? movement(context,item) : item.changes.at(-1).note,
     ]))),
-    panel('盘点记录',table(['规格','盘点前','实有','依据','时间'],stock.counts.map(row => [
-      row.variant,row.before,row.after,row.note,row.at,
+    panel('盘点记录',table(['规格','门店','盘点前','实有','依据','时间'],stock.counts.map(row => [
+      row.variant,row.store,row.before,row.after,row.note,row.at,
     ]))),
   );
 }

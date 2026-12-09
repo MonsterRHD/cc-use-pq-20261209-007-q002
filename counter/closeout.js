@@ -20,6 +20,7 @@ export async function render(context) {
   const payments = record.payments.map(receipt=>[
     receipt.day,receipt.store,open(context,'payments',receipt.reference,receipt.reference),
     open(context,'case',receipt.claim,receipt.claim),state(receipt.kind),money(receipt.value),
+    receipt.delivery,
   ]);
   const download = new URLSearchParams(search);
   download.set('download','1');
@@ -28,5 +29,5 @@ export async function render(context) {
       ['退款笔数',record.totals.refunds],['退款金额',money(record.totals.refunded)]]),
       n('a',{ href:'/api/closeout?'+download },'下载对账清单')),
     panel('按结算日与原门店',table(['结算日','购买门店','结算','换货','退款','款项'],days)),
-    panel('逐笔凭证',table(['结算日','购买门店','凭证','售后单','方式','款项'],payments)));
+    panel('逐笔凭证',table(['结算日','购买门店','凭证','售后单','方式','款项','交付门店'],payments)));
 }

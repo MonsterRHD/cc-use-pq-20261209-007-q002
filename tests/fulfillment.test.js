@@ -4,11 +4,13 @@ import { setup, open, receive, settle, cancel } from './helpers.js';
 
 const exchange={remedy:'exchange',replacement:'YS-80'};
 const select=(desk,unit,request,props={})=>open(desk,request,{...exchange,unit,...props});
+const at=(desk,id,store='梧桐路店')=>desk.shelf(id).stores.find(site=>site.store===store);
 
 test('两个顾客竞争相同规格时一个可预留，取消保持实有数并解除承诺', t => {
   const { desk }=setup(t);
   const a=select(desk,'L1:1','OPEN-1');
   assert.equal(a.hold.active,true);
+  assert.equal(a.hold.store,'梧桐路店');
   assert.equal(a.hold.shelf.held,1);
   assert.equal(a.hold.shelf.available,0);
   assert.throws(()=>select(desk,'L1:2','OPEN-2'),{code:'no-stock'});
@@ -16,10 +18,10 @@ test('两个顾客竞争相同规格时一个可预留，取消保持实有数�
   const removed=cancel(desk,a);
   assert.equal(removed.status,'cancelled');
   assert.equal(removed.hold.active,false);
-  assert.equal(desk.shelf('YS-80').available,1);
+  assert.equal(at(desk,'YS-80').available,1);
   const b=select(desk,'L1:2','OPEN-2');
   assert.equal(b.id,'A2');
-  assert.equal(desk.shelf('YS-80').stock,1);
+  assert.equal(at(desk,'YS-80').stock,1);
   assert.equal(desk.receipts().counts.cancelled,1);
 });
 
@@ -29,17 +31,18 @@ test('换货只允许同款规格，退款与验收不得提前扣货', t => {
   const refund=open(desk,'OPEN-1',{ unit:'L1:1' });
   assert.equal(refund.hold,null);
   const replacement=select(desk,'L1:2','OPEN-2');
-  assert.equal(desk.shelf('YS-80').stock,1);
+  assert.equal(at(desk,'YS-80').stock,1);
   assert.throws(()=>settle(desk,replacement,'ERR-1'),{code:'need-receipt'});
   const ready=receive(desk,replacement,'TAG-2');
-  assert.equal(desk.shelf('YS-80').stock,1);
+  assert.equal(at(desk,'YS-80').stock,1);
   assert.equal(ready.status,'received');
   const outcome=settle(desk,ready,'PAY-2');
   assert.equal(outcome.settlement.replacement,'YS-80');
+  assert.equal(outcome.settlement.delivery,'梧桐路店');
   assert.equal(outcome.settlement.value,0);
-  assert.equal(desk.shelf('YS-80').stock,0);
-  assert.equal(desk.shelf('YS-80').held,0);
-  assert.equal(desk.shelf('YS-73').stock,4);
+  assert.equal(at(desk,'YS-80').stock,0);
+  assert.equal(at(desk,'YS-80').held,0);
+  assert.equal(at(desk,'YS-73').stock,4);
   assert.equal(desk.case(refund.id).status,'review');
 });
 
@@ -59,30 +62,36 @@ test('预留精确到期、其他人可以占用，原实物仍能查看', t => 
   assert.equal(desk.case(a.id).status,'received');
   cancel(desk,b,'CANCEL-2');
   assert.equal(settle(desk,a,'PAY-1').settlement.replacement,'YS-80');
-  assert.equal(desk.shelf('YS-80').stock,0);
+  assert.equal(at(desk,'YS-80').stock,0);
   assert.equal(desk.receipts().waitingStock,0);
 });
 
 test('盘点检查所见原值、实际库存和受保护预留，并生成库存流水', t => {
   const { desk }=setup(t);
   const a=select(desk,'L1:1','OPEN-1');
-  const count={actor:'XI',request:'COUNT-1',variant:'YS-80',expected:1,counted:0,note:'账中单件待核'};
+  const count={actor:'XI',request:'COUNT-1',variant:'YS-80',store:'梧桐路店',expected:1,counted:0,note:'账中单件待核'};
   assert.throws(()=>desk.count(count),{code:'protected-holds'});
   assert.throws(()=>desk.count({...count,expected:0}),{code:'inventory-changed'});
   assert.throws(()=>desk.count({...count,actor:'MEI'}),{code:'wrong-desk'});
+  assert.throws(()=>desk.count({...count,store:'未知店'}),{code:'invalid-choice'});
   assert.equal(desk.stock().counts.length,0);
   const extra=desk.count({...count,counted:3});
-  assert.equal(extra.shelf.available,2);
+  assert.equal(extra.shelf.stores.find(site=>site.store==='梧桐路店').available,2);
+  assert.equal(at(desk,'YS-80','南河街店').stock,1);
   const receipt=settle(desk,receive(desk,a,'TAG-1'),'PAY-1');
   assert.equal(receipt.claim.status,'completed');
   const journal=desk.journal('YS-80');
-  assert.equal(journal.opening,1);
-  assert.equal(journal.net,1);
-  assert.deepEqual(journal.rows.map(row=>[row.type,row.before,row.after,row.change]),[
+  const wt=journal.stores.find(site=>site.store==='梧桐路店');
+  assert.equal(wt.opening,1);
+  assert.equal(wt.net,1);
+  assert.deepEqual(wt.rows.map(row=>[row.type,row.before,row.after,row.change]),[
     ['issue',3,2,-1],['count',1,3,2],
   ]);
-  assert.equal(journal.rows[0].label,'PAY-1');
-  assert.equal(journal.current.held,0);
+  assert.equal(wt.rows[0].label,'PAY-1');
+  assert.equal(wt.current.held,0);
+  const nh=journal.stores.find(site=>site.store==='南河街店');
+  assert.equal(nh.opening,1);
+  assert.equal(nh.rows.length,0);
 });
 
 test('实物不符和收后取消需要归还之后才能重新办理同一件', t => {
@@ -90,7 +99,8 @@ test('实物不符和收后取消需要归还之后才能重新办理同一件',
   const a=select(desk,'L1:1','OPEN-1');
   const rejected=receive(desk,a,'TAG-BAD','mismatch');
   assert.equal(rejected.status,'rejected');
-  assert.equal(desk.shelf('YS-80').available,1);
+  assert.equal(rejected.custodyItem.store,'梧桐路店');
+  assert.equal(at(desk,'YS-80').available,1);
   assert.equal(desk.sale('T-210').units[0].eligible,false);
   assert.throws(()=>settle(desk,rejected,'ERR-1'),{code:'need-receipt'});
   const move={actor:'XI',request:'MOVE-1',state:'returned',note:'原物退回顾客'};
@@ -101,7 +111,7 @@ test('实物不符和收后取消需要归还之后才能重新办理同一件',
   assert.throws(()=>desk.custody('TAG-OK',{...move,request:'MOVE-2'}),{code:'wrong-custody'});
   const stopped=cancel(desk,next,'STOP-2');
   assert.equal(stopped.status,'cancelled');
-  assert.equal(desk.shelf('YS-80').available,1);
+  assert.equal(at(desk,'YS-80').available,1);
   assert.equal(desk.custody('TAG-OK',{...move,request:'MOVE-2'}).item.state,'returned');
   assert.equal(desk.sale('T-210').units[0].eligible,true);
   assert.equal(desk.stock('returned').items.length,2);
@@ -115,6 +125,7 @@ test('正式退款后只准隔离保管，归档不会增减可售库存', t => 
   const paid=settle(desk,b,'PAY-1');
   const before=desk.shelf('YS-73');
   assert.equal(paid.settlement.value,6001);
+  assert.equal(paid.settlement.delivery,'梧桐路店');
   const accepted={actor:'XI',request:'MOVE-1',state:'quarantined',note:'入隔离柜'};
   assert.throws(()=>desk.custody('TAG-1',{...accepted,state:'returned'}),{code:'wrong-custody'});
   const moved=desk.custody('TAG-1',accepted);

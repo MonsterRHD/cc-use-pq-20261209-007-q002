@@ -9,15 +9,17 @@ function earlier(date, days) {
 
 export function sample(today = new Date()) {
   const state = empty();
+  state.stores = ['梧桐路店', '南河街店'];
   const variants = [
-    ['YS-73','云杉连身衣 · 米白 73','YS','73','米白',4],
-    ['YS-80','云杉连身衣 · 米白 80','YS','80','米白',1],
-    ['YS-B80','云杉连身衣 · 深蓝 80','YS','80','深蓝',2],
-    ['QQ-80','秋雀外搭 · 灰绿 80','QQ','80','灰绿',2],
-    ['QQ-90','秋雀外搭 · 灰绿 90','QQ','90','灰绿',0],
+    ['YS-73','云杉连身衣 · 米白 73','YS','73','米白',[4,2]],
+    ['YS-80','云杉连身衣 · 米白 80','YS','80','米白',[1,1]],
+    ['YS-B80','云杉连身衣 · 深蓝 80','YS','80','深蓝',[2,0]],
+    ['QQ-80','秋雀外搭 · 灰绿 80','QQ','80','灰绿',[2,1]],
+    ['QQ-90','秋雀外搭 · 灰绿 90','QQ','90','灰绿',[0,0]],
   ];
   for (const [id,title,family,size,color,stock] of variants) {
-    state.variants[id] = { id, title, family, size, color, stock };
+    state.variants[id] = { id, title, family, size, color,
+      stock: Object.fromEntries(state.stores.map((store, index) => [store, stock[index]])) };
   }
   addSale(state, { id:'T-210', store:'梧桐路店', sold:earlier(today, 1), lines:[
     { id:'L1', variant:'YS-73', quantity:3, paid:18001 },

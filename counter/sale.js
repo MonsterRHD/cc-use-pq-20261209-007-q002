@@ -27,7 +27,7 @@ function form(context, receipt) {
     const original = units.find(row => row.id === unit.value);
     const alternatives = receipt.variants[original.variant];
     replacement = select('换货规格', alternatives.map(row =>
-      [row.id,row.title + ' · 可用 ' + row.available, row.available === 0]));
+      [row.id,row.title + ' · 本店可用 ' + row.available, row.available === 0]));
     candidate.replaceChildren(pairs([['该件实际实付',money(original.paid)]]),
       remedy.value === 'exchange' ? field('换货规格',replacement) : null);
   }
@@ -53,8 +53,9 @@ export async function render(context) {
       ]))),
     conditions(receipt),
     form(context,receipt),
-    panel('售后历史',table(['单号','单件','办理方式','状态'],receipt.history.map(row => [
+    panel('售后历史',table(['单号','单件','办理方式','状态','交付门店','交回门店'],receipt.history.map(row => [
       open(context,'case',row.id,row.id),row.unit,state(row.remedy),state(row.status),
+      row.delivery ?? '—',row.custodyItem?.store ?? '—',
     ]))),
   );
 }

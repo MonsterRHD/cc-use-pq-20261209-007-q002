@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Ledger, validate, persist } from '../ledger/register.js';
 import { Counter } from '../service/counter.js';
 import { exportCloseout } from '../service/reconciliation.js';
 import { setup, epoch, open, receive, settle } from './helpers.js';
+
+const at=(desk,id,store='梧桐路店')=>desk.shelf(id).stores.find(site=>site.store===store);
 
 test('同一操作按规范化对象重放，重启后保持原来结算事实', t=>{
   const { desk,file,clock }=setup(t);
@@ -42,14 +46,14 @@ test('落盘失败后换出、结算和办理流水均保持一致，可重试�
   assert.equal(ledger.read(data=>data.receipts['QIN/SETTLE-1']),undefined);
   assert.equal(desk.case(a.id).status,'received');
   assert.equal(desk.stock().items[0].state,'at-counter');
-  assert.equal(desk.shelf('YS-80').stock,1);
-  assert.equal(desk.shelf('YS-80').held,1);
+  assert.equal(at(desk,'YS-80').stock,1);
+  assert.equal(at(desk,'YS-80').held,1);
   assert.equal(desk.payments().length,0);
   fault=false;
   const complete=desk.complete(a.id,body);
   assert.equal(complete.replay,false);
-  assert.equal(desk.shelf('YS-80').stock,0);
-  assert.equal(desk.shelf('YS-80').held,0);
+  assert.equal(at(desk,'YS-80').stock,0);
+  assert.equal(at(desk,'YS-80').held,0);
   assert.deepEqual(new Counter(new Ledger(file,{clock})).case(a.id),desk.case(a.id));
 });
 
@@ -57,13 +61,16 @@ test('恢复严格核对付款、业务引用、库存流水和操作回执', t=
   const { desk,file,clock }=setup(t);
   const a=open(desk,'OPEN-1',{remedy:'exchange',replacement:'YS-80'});
   settle(desk,receive(desk,a,'TAG-1'),'PAY-1');
-  desk.count({actor:'XI',request:'COUNT-1',variant:'YS-80',expected:0,counted:2,note:'补点'});
+  desk.count({actor:'XI',request:'COUNT-1',variant:'YS-80',store:'梧桐路店',expected:0,counted:2,note:'补点'});
   const normal=JSON.parse(readFileSync(file,'utf8'));
   validate(normal,epoch);
   for (const corruption of [
     value=>{value.claims.A1.paid=1;},
     value=>{value.claims.A1.settlement.unit='L1:3';},
+    value=>{value.claims.A1.delivery='南河街店';},
     value=>{value.custody['TAG-1'].claim='A9';},
+    value=>{value.custody['TAG-1'].store='未知店';},
+    value=>{value.variants['YS-80'].stock['梧桐路店']=5;},
     value=>{value.counts[0].after=99;},
     value=>{delete value.receipts['MEI/OPEN-1'];},
   ]) {
@@ -103,6 +110,45 @@ test('日期、门店和一次次实际结算在同一对账结果中守恒', t=
   assert.ok(rows.every(row=>!row.includes('PAY-1')));
 });
 
+test('旧版单店档案打开时升级为分店档案，历史归属保留', t=>{
+  const directory=mkdtempSync(join(tmpdir(),'returns-migrate-'));
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const file=join(directory,'desk.json');
+  const at='2026-12-09T00:00:00.000Z';
+  const legacy={
+    schema:1,serial:3,next:2,
+    variants:{'YS-80':{id:'YS-80',title:'云杉连身衣 · 米白 80',family:'YS',size:'80',color:'米白',stock:0}},
+    sales:{'T-1':{id:'T-1',store:'梧桐路店',sold:'2026-12-01',lines:[{id:'L1',variant:'YS-80',quantity:1,paid:5000}]}},
+    claims:{'A1':{id:'A1',sale:'T-1',store:'梧桐路店',unit:'L1:1',variant:'YS-80',paid:5000,
+      reason:'wash',remedy:'exchange',replacement:'YS-80',status:'completed',
+      until:'2026-12-09T00:20:00.000Z',custody:'TAG-1',
+      settlement:{reference:'PAY-1',serial:3,kind:'exchange',value:0,replacement:'YS-80',
+        original:'YS-80',paid:5000,at,tag:'TAG-1',unit:'L1:1',sale:'T-1',actor:'QIN'},
+      events:[{type:'opened',actor:'MEI',note:'申请',at},{type:'verified',actor:'MEI',note:'验收',at},
+        {type:'settled',actor:'QIN',note:'结算',at}],version:3}},
+    custody:{'TAG-1':{tag:'TAG-1',claim:'A1',sale:'T-1',unit:'L1:1',variant:'YS-80',
+      result:'verified',label:'实物一致',note:'验收',at,state:'at-counter',changes:[]}},
+    counts:[],
+    receipts:{'MEI/OPEN-1':{signature:'a',serial:1,result:{}},
+      'MEI/RECV-1':{signature:'b',serial:2,result:{}},
+      'QIN/PAY-1':{signature:'c',serial:3,result:{}}},
+  };
+  writeFileSync(file,JSON.stringify(legacy));
+  const clock=()=>new Date(epoch);
+  const desk=new Counter(new Ledger(file,{clock}));
+  assert.equal(JSON.parse(readFileSync(file,'utf8')).schema,2);
+  const claim=desk.case('A1');
+  assert.equal(claim.delivery,'梧桐路店');
+  assert.equal(claim.settlement.delivery,'梧桐路店');
+  assert.equal(claim.custodyItem.store,'梧桐路店');
+  assert.deepEqual(desk.shelf('YS-80').stores,[{store:'梧桐路店',stock:0,held:0,available:0}]);
+  const journal=desk.journal('YS-80');
+  assert.equal(journal.stores.length,1);
+  assert.equal(journal.stores[0].rows[0].label,'PAY-1');
+  assert.equal(journal.stores[0].opening,1);
+  assert.equal(desk.lookupPayment('PAY-1').delivery,'梧桐路店');
+});
+
 test('柜台选择过滤不改变全局对账，拒绝重复保管签和结算号', t=>{
   const { desk }=setup(t);
   const a=receive(desk,open(desk,'OPEN-1'),'TAG-1');
@@ -134,12 +180,13 @@ test('对账导出保留正常数值并区分来源文本和空字段', t=>{
   assert.equal(report.days[0].stores[0].store,'=梧桐店\t新区');
   const [head,line,ending]=exportCloseout(report).split('\n');
   assert.equal(ending,'');
-  assert.equal(head.split('\t').length,9);
+  assert.equal(head.split('\t').length,10);
   const cells=line.split('\t');
-  assert.equal(cells.length,9);
+  assert.equal(cells.length,10);
   assert.equal(cells[0],'2026-12-09');
   assert.equal(cells[1],"'=梧桐店 新区");
   assert.equal(cells[7],'3001');
   assert.equal(cells[8],'');
+  assert.equal(cells[9],"'=梧桐店 新区");
   assert.equal(desk.closeout('2026-12-09','2026-12-09').payments[0].reference,'PAY-Q');
 });

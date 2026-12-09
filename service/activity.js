@@ -12,7 +12,7 @@ export function saleView(data, id, now) {
     history: Object.values(data.claims).filter(claim => claim.sale === id)
       .map(claim => claimView(data, claim, now)),
     variants: Object.fromEntries([...new Set(units.map(row => row.variant))]
-      .map(id => [id, alternatives(data, id, now)])),
+      .map(id => [id, alternatives(data, id, receipt.store, now)])),
   };
 }
 
@@ -31,6 +31,7 @@ export function summary(data, now, filter = null) {
       rows.push({
         id: claim.id, sale: claim.sale, unit: claim.unit, title: variantOf(data, claim.variant).title,
         remedy: claim.remedy, status: claim.status, reserveExpired: Boolean(reserveExpired),
+        delivery: claim.delivery,
         opened: claim.events[0].at,
       });
     }
@@ -48,7 +49,7 @@ export function warehouse(data, now, filter = null) {
   if (filter) choice(filter, allowed, '保管状态');
   const items = custodyReport(data, filter);
   const shelves = Object.keys(data.variants).map(id => shelfOf(data, id, now));
-  return { shelves, items, counts: data.counts.slice().reverse(), serial: data.serial };
+  return { shelves, items, counts: data.counts.slice().reverse(), serial: data.serial, stores: data.stores };
 }
 
 export function checkoutLines(data, filter = null) {

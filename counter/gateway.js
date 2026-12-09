@@ -31,7 +31,7 @@ async function queue(context) {
   ]);
   const rows = data.visible.map(row => [
     open(context,'case',row.id,row.id), row.sale, row.title, state(row.remedy),
-    state(row.status), row.reserveExpired ? '预留已过期' : '—',
+    state(row.status), row.delivery ?? '—', row.reserveExpired ? '预留已过期' : '—',
   ]);
   const receipt = input('小票号', { placeholder:'例如 T-210', maxlength:40 });
   const lookup = n('form', { onsubmit:event => {
@@ -46,7 +46,7 @@ async function queue(context) {
       ['预留过期',data.waitingStock],['累计退款',money(data.refunded)],
     ].map(([title,number]) => n('article',{},n('span',{},title),n('strong',{},number)))),
     panel('最近小票',lookup,table(['小票','门店','购买日','实付'],recent)),
-    panel('售后单',field('状态筛选',filter),table(['单号','小票','商品','方式','状态','预留'],rows)),
+    panel('售后单',field('状态筛选',filter),table(['单号','小票','商品','方式','状态','交付','预留'],rows)),
   );
 }
 

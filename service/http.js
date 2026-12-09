@@ -63,6 +63,7 @@ async function business(req, url, clerk, res) {
     if (path.length === 2 && area === 'custody') return clerk.custody(id, body);
     if (path.length === 3 && area === 'case') {
       if (action === 'receive') return clerk.receive(id, body);
+      if (action === 'delivery') return clerk.redirect(id, body);
       if (action === 'settle') return clerk.complete(id, body);
       if (action === 'cancel') return clerk.cancel(id, body);
     }

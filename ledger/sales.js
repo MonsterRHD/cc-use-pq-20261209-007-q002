@@ -19,6 +19,10 @@ export function addSale(data, input) {
   requireFact(!data.sales[id], 'duplicate-sale', '小票已经登记', 409);
   const store = words(input.store, '购买店', 48);
   const sold = markedDate(input.sold);
+  if (!data.stores.includes(store)) {
+    data.stores.push(store);
+    for (const variant of Object.values(data.variants)) variant.stock[store] = 0;
+  }
   requireFact(Array.isArray(input.lines) && input.lines.length >= 1 && input.lines.length <= 20,
     'invalid-lines', '小票须有 1 到 20 行商品');
   const ids = new Set();

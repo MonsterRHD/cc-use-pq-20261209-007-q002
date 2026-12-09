@@ -5,11 +5,12 @@ const conditions = { verified: '实物一致', mismatch: '实物不符' };
 export function receiveItem(data, claim, input, now) {
   const tag = code(input.tag, '保管签');
   const result = choice(input.result, Object.keys(conditions), '收货结果');
+  const store = input.store === undefined ? claim.store : choice(input.store, data.stores, '交回门店');
   const note = words(input.note, '查验说明');
   requireFact(!data.custody[tag], 'duplicate-tag', '保管签已对应另一件实物', 409);
   const item = {
     tag, claim: claim.id, sale: claim.sale, unit: claim.unit, variant: claim.variant,
-    result, label: conditions[result], note, at: now, state: 'at-counter', changes: [],
+    store, result, label: conditions[result], note, at: now, state: 'at-counter', changes: [],
   };
   data.custody[tag] = item;
   return item;

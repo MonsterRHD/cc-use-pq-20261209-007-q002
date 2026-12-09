@@ -1,7 +1,7 @@
 import { authorize, code, requireFact } from '../ledger/input.js';
 import { addSale, variantOf } from '../ledger/sales.js';
 import { adjustStock, shelfOf } from '../ledger/shelf.js';
-import { claimOf, claimView, openClaim, checkItem, closeClaim, cancelClaim } from './cases.js';
+import { claimOf, claimView, openClaim, checkItem, closeClaim, cancelClaim, redirectClaim } from './cases.js';
 import { changeCustody } from './custody.js';
 import { saleView, summary, warehouse, checkoutLines } from './activity.js';
 
@@ -54,6 +54,14 @@ export class Counter {
     authorize(body.actor, 'counter');
     return this.ledger.commit('receive/' + id, body, (data, now) => {
       const claim = checkItem(data, claimOf(data, id), body, now);
+      return { claim: claimView(data, claim, now) };
+    });
+  }
+
+  redirect(id, body) {
+    authorize(body.actor, 'counter');
+    return this.ledger.commit('delivery/' + id, body, (data, now) => {
+      const claim = redirectClaim(data, claimOf(data, id), body, now);
       return { claim: claimView(data, claim, now) };
     });
   }
